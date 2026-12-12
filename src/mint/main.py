@@ -48,7 +48,7 @@ def servlet(folder, number, no_xml, index):
     if no_xml and number != 1:
         raise click.UsageError("You cannot use --number/-n when --no-xml is passed.")
 
-    if (number < 0):
+    if (number < 1):
         raise click.BadParameter("-n/--number should strictly be greater than or equal to 1", param_hint="--number")
 
     try:
