@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
 
+# Set repo and install directories
 REPO="saikiranp-24/mint"
 INSTALL_DIR="${HOME}/.local/bin"
 
+# Check Operating System
 if [ "$(uname -s)" != "Linux" ]; then
     echo "Error: This script is for Linux only."
     echo "macOS: brew install saikiranp-24/tap/mint"
@@ -11,17 +13,21 @@ if [ "$(uname -s)" != "Linux" ]; then
     exit 1
 fi
 
+# Check whether `curl` exists
 if command -v curl >/dev/null 2>&1; then
     FETCH_CMD="curl -sL"
     HEADER_CMD="curl -sI"
+# Check whether `wget` exists
 elif command -v wget >/dev/null 2>&1; then
     FETCH_CMD="wget -qO-"
     HEADER_CMD="wget -qS --spider"
 else
+    # If both `curl` and `wget` are unavailable
     echo "Error: curl or wget is required."
     exit 1
 fi
 
+# Fetch architecture
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64|amd64) TARGET_ARCH="x86_64" ;;
@@ -29,7 +35,7 @@ case "$ARCH" in
     *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-# 2. Bottleneck fixed: Safe musl detection without crashing `set -e`
+# Check `libc`
 LIBC="glibc"
 if [ -f /lib/ld-musl-${TARGET_ARCH}.so.1 ] || command -v apk >/dev/null 2>&1; then
     LIBC="musl"
@@ -40,10 +46,11 @@ else
     fi
 fi
 
+# Set download target based on `arch` and `libc`
 TARGET="${TARGET_ARCH}-unknown-linux-${LIBC}"
 
+# Fetch latest version from GitHub
 echo "Fetching latest version..."
-# 3. Bottleneck fixed: Robust version fetching
 VERSION=$($HEADER_CMD "https://github.com/$REPO/releases/latest" 2>&1 | grep -i "^[[:space:]]*location:" | grep -o "v[0-9]\+\.[0-9]\+\.[0-9]\+" | head -n 1)
 
 if [ -z "$VERSION" ]; then
@@ -51,22 +58,25 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
+# Set `filename` and `download url`
 FILENAME="mint-${VERSION}-${TARGET}.tar.gz"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}/${FILENAME}"
 
-echo "Downloading mint ${VERSION} for${TARGET}..."
+echo "Downloading mint ${VERSION} for ${TARGET}..."
 mkdir -p "$INSTALL_DIR"
 
-# 4. Bottleneck fixed: Isolated temp directory
+# Use temporary directory to download archive
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Download arch-specific archive
 $FETCH_CMD "$DOWNLOAD_URL" | tar -xz -C "$TMP_DIR"
 mv "$TMP_DIR/mint" "$INSTALL_DIR/mint"
 chmod +x "$INSTALL_DIR/mint"
 
 echo "Successfully installed mint to $INSTALL_DIR/mint"
 
+# Verify whether path to mint is in $PATH
 case ":${PATH}:" in
     *":$INSTALL_DIR:"*) ;;
     *) echo "Note: Add $INSTALL_DIR to your PATH to use mint globally." ;;
