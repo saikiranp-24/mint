@@ -11,6 +11,18 @@ def shared_inputs(func):
     return func
 
 
+def _copy_template(template_path, base_dir):
+    if base_dir.exists() and (not base_dir.is_dir() or any(base_dir.iterdir())):
+        raise FileExistsError
+
+    shutil.copytree(
+        template_path,
+        base_dir,
+        ignore=shutil.ignore_patterns(".gitkeep"),
+        dirs_exist_ok=True,
+    )
+
+
 @click.group()
 @click.version_option(__version__, "--version", "-v", message="mint %(version)s")
 def main():
@@ -24,7 +36,7 @@ def flask(folder):
 
     try:
         template_path = Path(__file__).parent / "templates" / "flask" / "core"
-        shutil.copytree(template_path, base_dir, ignore=shutil.ignore_patterns(".gitkeep"))
+        _copy_template(template_path, base_dir)
         tpl_file = Path(base_dir) / "app.py.tpl"
         if tpl_file.exists():
             tpl_file.rename(Path(base_dir) / "app.py")
@@ -53,7 +65,7 @@ def servlet(folder, number, no_xml, index):
 
     try:
         template_path = Path(__file__).parent / "templates" / "servlet" / "core"
-        shutil.copytree(template_path, base_dir, ignore=shutil.ignore_patterns(".gitkeep"))
+        _copy_template(template_path, base_dir)
 
         if index:
            index_html = base_dir / "index.html"
