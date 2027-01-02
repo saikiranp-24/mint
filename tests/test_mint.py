@@ -168,4 +168,4 @@ def test_version_option(run_mint):
     result = run_mint("--version")
 
     assert result.returncode == 0
-    assert "mint 0.1.0" in output(result)
+    assert "mint 0.1.1" in output(result)
