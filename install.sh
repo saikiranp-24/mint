@@ -58,9 +58,11 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-# Set `filename` and `download url`
+# Set `filename`, `download url`, and `checksum url`
 FILENAME="mint-${VERSION}-${TARGET}.tar.gz"
+CHECKSUM_FILE="sha256sums.txt"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}/${FILENAME}"
+CHECKSUM_URL="https://github.com/${REPO}/releases/download/${VERSION}/${CHECKSUM_FILE}"
 
 echo "Downloading mint ${VERSION} for ${TARGET}..."
 mkdir -p "$INSTALL_DIR"
@@ -69,8 +71,37 @@ mkdir -p "$INSTALL_DIR"
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-# Download arch-specific archive
-$FETCH_CMD "$DOWNLOAD_URL" | tar -xz -C "$TMP_DIR"
+# Download arch-specific archive and checksums
+$FETCH_CMD "$DOWNLOAD_URL" > "$TMP_DIR/$FILENAME"
+$FETCH_CMD "$CHECKSUM_URL" > "$TMP_DIR/$CHECKSUM_FILE"
+
+# Verify SHA-256 checksum
+echo "Verifying checksum..."
+EXPECTED_HASH=$(awk -v f="$FILENAME" '$2 == f || $2 == "*" f || $2 == "./" f { print $1; exit }' "$TMP_DIR/$CHECKSUM_FILE")
+
+if [ -z "$EXPECTED_HASH" ]; then
+  echo "Error: Checksum for ${FILENAME} not found."
+  exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_HASH=$(sha256sum "$TMP_DIR/$FILENAME" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL_HASH=$(shasum -a 256 "$TMP_DIR/$FILENAME" | awk '{print $1}')
+else
+  echo "Error: sha256sum or shasum is required for verification."
+  exit 1
+fi
+
+if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
+  echo "Error: Checksum verification failed!"
+  echo "  Expected: $EXPECTED_HASH"
+  echo "  Actual:   $ACTUAL_HASH"
+  exit 1
+fi
+
+# Extract verified archive
+tar -xzf "$TMP_DIR/$FILENAME" -C "$TMP_DIR"
 mv "$TMP_DIR/mint" "$INSTALL_DIR/mint"
 chmod +x "$INSTALL_DIR/mint"
 
