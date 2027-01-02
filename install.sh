@@ -15,12 +15,12 @@ fi
 
 # Check whether `curl` exists
 if command -v curl >/dev/null 2>&1; then
-    FETCH_CMD="curl -sL"
-    HEADER_CMD="curl -sI"
+    FETCH_CMD="curl -fsSL"
+    HEADER_CMD="curl -fsSI"
 # Check whether `wget` exists
 elif command -v wget >/dev/null 2>&1; then
     FETCH_CMD="wget -qO-"
-    HEADER_CMD="wget -qS --spider"
+    HEADER_CMD="wget -S --spider"
 else
     # If both `curl` and `wget` are unavailable
     echo "Error: curl or wget is required."
@@ -36,7 +36,7 @@ case "$ARCH" in
 esac
 
 # Check `libc`
-LIBC="glibc"
+LIBC="gnu"
 if [ -f /lib/ld-musl-${TARGET_ARCH}.so.1 ] || command -v apk >/dev/null 2>&1; then
     LIBC="musl"
 else
@@ -51,7 +51,7 @@ TARGET="${TARGET_ARCH}-unknown-linux-${LIBC}"
 
 # Fetch latest version from GitHub
 echo "Fetching latest version..."
-VERSION=$($HEADER_CMD "https://github.com/$REPO/releases/latest" 2>&1 | grep -i "^[[:space:]]*location:" | grep -o "v[0-9]\+\.[0-9]\+\.[0-9]\+" | head -n 1)
+VERSION=$($HEADER_CMD "https://github.com/$REPO/releases/latest" 2>&1 | grep -i "^[[:space:]]*location:" | grep -Eo "v[0-9]+\.[0-9]+\.[0-9]+" | head -n 1 || true)
 
 if [ -z "$VERSION" ]; then
     echo "Error: Failed to fetch latest version."
@@ -77,27 +77,40 @@ $FETCH_CMD "$CHECKSUM_URL" > "$TMP_DIR/$CHECKSUM_FILE"
 
 # Verify SHA-256 checksum
 echo "Verifying checksum..."
-EXPECTED_HASH=$(awk -v f="$FILENAME" '$2 == f || $2 == "*" f || $2 == "./" f { print $1; exit }' "$TMP_DIR/$CHECKSUM_FILE")
+EXPECTED_HASH=""
+while read -r hash file || [ -n "$hash" ]; do
+    case "$file" in
+        "$FILENAME"|"*$FILENAME"|"./$FILENAME")
+            EXPECTED_HASH="$hash"
+            break
+            ;;
+    esac
+done < "$TMP_DIR/$CHECKSUM_FILE"
 
 if [ -z "$EXPECTED_HASH" ]; then
-  echo "Error: Checksum for ${FILENAME} not found."
-  exit 1
+    echo "Error: Checksum for ${FILENAME} not found."
+    exit 1
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL_HASH=$(sha256sum "$TMP_DIR/$FILENAME" | awk '{print $1}')
+    ACTUAL_HASH=$(sha256sum "$TMP_DIR/$FILENAME")
+    ACTUAL_HASH=${ACTUAL_HASH%% *}
 elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL_HASH=$(shasum -a 256 "$TMP_DIR/$FILENAME" | awk '{print $1}')
+    ACTUAL_HASH=$(shasum -a 256 "$TMP_DIR/$FILENAME")
+    ACTUAL_HASH=${ACTUAL_HASH%% *}
+elif command -v openssl >/dev/null 2>&1; then
+    ACTUAL_HASH=$(openssl dgst -sha256 "$TMP_DIR/$FILENAME")
+    ACTUAL_HASH=${ACTUAL_HASH##* }
 else
-  echo "Error: sha256sum or shasum is required for verification."
-  exit 1
+    echo "Error: sha256sum, shasum, or openssl is required for verification."
+    exit 1
 fi
 
 if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
-  echo "Error: Checksum verification failed!"
-  echo "  Expected: $EXPECTED_HASH"
-  echo "  Actual:   $ACTUAL_HASH"
-  exit 1
+    echo "Error: Checksum verification failed!"
+    echo "  Expected: $EXPECTED_HASH"
+    echo "  Actual:   $ACTUAL_HASH"
+    exit 1
 fi
 
 # Extract verified archive
