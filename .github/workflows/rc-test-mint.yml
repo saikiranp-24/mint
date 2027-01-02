@@ -164,3 +164,56 @@ jobs:
           name: ${{ env.ARCHIVE }}
           path: |
             ${{ env.ARCHIVE }}
+
+  build-container-images:
+    needs: [build-on-matrix, build-on-alpine]
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+        # Download artifacts in the next two steps
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mint-*-x86_64-unknown-linux-musl.tar.gz
+          path: amd64
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mint-*-aarch64-unknown-linux-musl.tar.gz
+          path: arm64
+          merge-multiple: true
+
+      - name: Extract binaries
+        run: |
+             tar -xzf amd64/mint-*-x86_64-unknown-linux-musl.tar.gz -C amd64
+             tar -xzf arm64/mint-*-aarch64-unknown-linux-musl.tar.gz -C arm64
+             ls -la amd64/mint arm64/mint
+
+      - name: Setup docker buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: docker login
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/saikiranp-24/mint:rc
+
