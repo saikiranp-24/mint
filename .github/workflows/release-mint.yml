@@ -3,7 +3,7 @@ name: Release workflow for mint
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
 
 jobs:
@@ -16,10 +16,10 @@ jobs:
         include:
           # Linux
           - host: ubuntu-latest
-            target: x86_64-unknown-linux-glibc
+            target: x86_64-unknown-linux-gnu
             archive_ext: tar.gz
           - host: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-glibc
+            target: aarch64-unknown-linux-gnu
             archive_ext: tar.gz
 
           # macOS
@@ -54,7 +54,7 @@ jobs:
       - name: Install dependencies
         run: |
           uv venv --python 3.14
-          uv pip install nuitka
+          uv pip install nuitka pytest
 
       - name: Build mint
         shell: bash
@@ -70,28 +70,28 @@ jobs:
           --output-filename=mint \
           ./src/mint/main.py
 
-      - name: Test artifact (Linux and macOS)
+      - name: Test artifact
         if: runner.os != 'Windows'
+        shell: bash
         run: |
           chmod +x mint
-          ./mint --help
+          MINT_BIN=./mint uv run pytest tests
 
       - name: Test the artifact (Windows)
         if: runner.os == 'Windows'
-        run: ./mint.exe --help
+        shell: bash
+        run: MINT_BIN=./mint.exe uv run pytest tests
 
       - name: Create archive (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
           tar -czvf "${{ env.ARCHIVE }}" mint LICENSE
-          sha256sum "${{ env.ARCHIVE }}" > "checksum-${{ matrix.target }}.txt"
 
       - name: Create archive (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           7z a "${{ env.ARCHIVE }}" mint.exe LICENSE
-          sha256sum "${{ env.ARCHIVE }}" > "checksum-${{ matrix.target }}.txt"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -99,7 +99,6 @@ jobs:
           name: ${{ env.ARCHIVE }}
           path: |
             ${{ env.ARCHIVE }}
-            checksum-${{ matrix.target }}.txt
 
   build-on-alpine:
     name: Build mint on alpine
@@ -123,16 +122,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: false
+
       - name: Build inside container
         run: |
           docker run --rm \
           -v .:/workspace -w /workspace \
+          -e LDFLAGS="-static" \
           ghcr.io/saikiranp-24/mint-alpine-builder:latest \
           bash -c "
             python -m nuitka \
-            --standalone \
             --onefile \
             --lto=yes \
+            --static-libpython=yes \
+            --no-deployment-flag=static-extension-loading \
+            --nofollow-import-to=grp \
             --enable-plugin=anti-bloat \
             --include-data-dir=./src/mint/templates=templates \
             --assume-yes-for-downloads \
@@ -143,10 +150,16 @@ jobs:
             && ./mint --help
           "
 
+      - name: Setup and run pytest
+        shell: bash
+        run: |
+          uv venv
+          uv pip install pytest
+          MINT_BIN=./mint uv run pytest
+
       - name: Create archive
         run: |
           tar -czvf "${{ env.ARCHIVE }}" mint LICENSE
-          sha256sum "${{ env.ARCHIVE }}" > "checksum-${{ matrix.target }}.txt"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -154,7 +167,6 @@ jobs:
           name: ${{ env.ARCHIVE }}
           path: |
             ${{ env.ARCHIVE }}
-            checksum-${{ matrix.target }}.txt
 
   create-release:
     name: Create GitHub Release
@@ -171,7 +183,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
@@ -181,8 +193,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          cat checksum-*.txt > sha256sums.txt
-          rm checksum-*
+          sha256sum mint-* > sha256sums.txt
           gh release create ${{ github.ref_name }} *
 
   update-brew-tap:
@@ -207,10 +218,12 @@ jobs:
 
           gh release download "v${VERSION}" --repo ${{ github.repository }} --pattern "sha256sums.txt"
 
-          export LINUX_INTEL_SHA=$(grep x86_64-unknown-linux-glibc sha256sums.txt | awk '{print $1}')
-          export LINUX_ARM_SHA=$(grep aarch64-unknown-linux-glibc sha256sums.txt | awk '{print $1}')
+          export LINUX_INTEL_SHA=$(grep x86_64-unknown-linux-gnu sha256sums.txt | awk '{print $1}')
+          export LINUX_ARM_SHA=$(grep aarch64-unknown-linux-gnu sha256sums.txt | awk '{print $1}')
           export MAC_INTEL_SHA=$(grep x86_64-apple-darwin sha256sums.txt | awk '{print $1}')
           export MAC_ARM_SHA=$(grep aarch64-apple-darwin sha256sums.txt | awk '{print $1}')
+
+          : "${LINUX_INTEL_SHA:?}" "${LINUX_ARM_SHA:?}" "${MAC_INTEL_SHA:?}" "${MAC_ARM_SHA:?}"
 
           envsubst < mint.rb.template > Formula/mint.rb
 
@@ -291,4 +304,56 @@ jobs:
 
       - name: Deploy to GitHub Pages
         run: uv run mkdocs gh-deploy --force
+
+  build-container-images:
+    needs: [build-on-matrix, build-on-alpine, create-release]
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+        # Download artifacts in the next two steps
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mint-*-x86_64-unknown-linux-musl.tar.gz
+          path: amd64
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mint-*-aarch64-unknown-linux-musl.tar.gz
+          path: arm64
+          merge-multiple: true
+
+      - name: Extract binaries
+        run: |
+             tar -xzf amd64/mint-*-x86_64-unknown-linux-musl.tar.gz -C amd64
+             tar -xzf arm64/mint-*-aarch64-unknown-linux-musl.tar.gz -C arm64
+             ls -la amd64/mint arm64/mint
+
+      - name: Setup docker buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: docker login
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/saikiranp-24/mint:latest
 
